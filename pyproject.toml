@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mergegate"
+version = "0.1.0"
+description = "Free open-source PR triage: AI-slop scoring, duplicate-PR detection, AI-policy enforcement"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "Loophalt" }]
+keywords = ["github", "pull-request", "triage", "code-review", "ai", "maintainer-tools"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+]
+
+[project.urls]
+Homepage = "https://github.com/loophalt/mergegate"
+Repository = "https://github.com/loophalt/mergegate"
+Issues = "https://github.com/loophalt/mergegate/issues"
+
+[project.scripts]
+mergegate = "mergegate:main"
+
+[tool.setuptools]
+py-modules = ["mergegate"]

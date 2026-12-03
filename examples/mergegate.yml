@@ -1,0 +1,24 @@
+# MergeGate configuration — copy to .mergegate.yml in your repo root.
+# Every key is optional; anything you omit keeps its default.
+
+thresholds:
+  warn: 35        # score >= warn  -> check run is "neutral", band = medium
+  # fail: 60      # uncomment to make score >= fail fail the MergeGate check
+                  # (missing required AI disclosure also fails when fail is set)
+
+labels:
+  enabled: true   # apply mergegate:* labels suggested by the analysis
+
+ai_disclosure:
+  required: false # set true to enforce your AI-contribution policy
+  label: ai-generated   # a PR also passes with this label, or with a
+                        # disclosure section / checked AI checkbox in the body
+
+# Turn individual scoring signals off:
+# disabled_signals:
+#   - no_linked_issue
+
+# Override signal weights (defaults sum to 100; overrides re-weight only
+# the signals you name):
+# weights:
+#   no_tests: 25

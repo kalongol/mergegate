@@ -1,0 +1,220 @@
+"""MergeGate selftest — run: python3 -m unittest tests.selftest"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import mergegate as mg  # noqa: E402
+
+
+def make_pr(number=1, title="", body="", labels=None, assoc="MEMBER",
+            branch="", files=None, commits=None, additions=None, deletions=None):
+    files = files or []
+    if additions is None:
+        additions = sum(f["additions"] for f in files)
+    if deletions is None:
+        deletions = sum(f["deletions"] for f in files)
+    pr_json = {
+        "number": number, "title": title, "body": body,
+        "labels": [{"name": n} for n in (labels or [])],
+        "user": {"login": "someone"}, "author_association": assoc,
+        "additions": additions, "deletions": deletions,
+        "changed_files": len(files), "draft": False,
+        "head": {"ref": branch}, "html_url": "https://example.invalid/pr",
+    }
+    files_json = [{"filename": f["filename"], "additions": f["additions"],
+                   "deletions": f["deletions"]} for f in files]
+    commits_json = [{"commit": {"message": m}} for m in (commits or [])]
+    return mg.normalize_pr(pr_json, files_json, commits_json)
+
+
+def F(name, add=10, dele=0):
+    return {"filename": name, "additions": add, "deletions": dele}
+
+
+DEFAULT = mg.parse_config(None)
+
+
+class SlopScoreTests(unittest.TestCase):
+    def test_obvious_slop_scores_max(self):
+        pr = make_pr(
+            title="Big update",
+            body=("This PR introduces a comprehensive solution. Furthermore, "
+                  "this PR leverages the power of seamless integration."),
+            assoc="FIRST_TIME_CONTRIBUTOR",
+            files=[F(f"src/mod{i}.py", 200, 0) for i in range(5)],
+            commits=["update", "fix"],
+        )
+        res = mg.score_pr(pr, DEFAULT)
+        self.assertEqual(res["score"], 100)
+        self.assertEqual(res["band"], "high")
+        fired = {s["name"] for s in res["signals"] if s["points"] > 0}
+        self.assertEqual(fired, {
+            "huge_diff_thin_description", "no_tests", "generic_description",
+            "first_time_huge_pr", "generic_commits", "no_linked_issue",
+            "no_verification_section"})
+
+    def test_clean_pr_scores_low(self):
+        pr = make_pr(
+            title="Fix CSV parser dropping quoted-newline rows",
+            body=("Fixes #42. The parser dropped rows when a quoted field "
+                  "contained a newline. This change tracks quote state in "
+                  "the row loop. How I tested: added regression tests and "
+                  "ran the full unittest suite — all green."),
+            assoc="COLLABORATOR",
+            files=[F("lib/parser.py", 40, 12), F("tests/test_parser.py", 60, 0)],
+            commits=["Fix CSV parser dropping quoted-newline rows",
+                     "Add regression tests for quoted fields"],
+        )
+        res = mg.score_pr(pr, DEFAULT)
+        self.assertLessEqual(res["score"], 10)
+        self.assertEqual(res["band"], "low")
+        self.assertTrue(all(s["points"] == 0 for s in res["signals"]))
+
+    def test_score_explainable(self):
+        pr = make_pr(title="x", body="", files=[F("a.py", 5, 0)], commits=[])
+        res = mg.score_pr(pr, DEFAULT)
+        self.assertEqual(sum(s["max"] for s in res["signals"]), 100)
+        for s in res["signals"]:
+            if s["points"]:
+                self.assertTrue(s["evidence"])
+
+
+class DuplicateTests(unittest.TestCase):
+    def _pair(self):
+        a = make_pr(
+            number=410, title="EVAL009: PHP create_function() detection",
+            body="Fixes #371. Adds the rule.",
+            files=[F("loophalt.py", 90, 5), F("tests/selftest.py", 30, 0),
+                   F("README.md", 4, 1)],
+            commits=["Add EVAL009 rule"])
+        b = make_pr(
+            number=433, title="EVAL009 PHP create_function with user input",
+            body="Fixes #371 — same rule, different approach.",
+            files=[F("loophalt.py", 120, 8), F("tests/selftest.py", 35, 0),
+                   F("REFERENCE.md", 6, 0)],
+            commits=["Implement EVAL009"])
+        c = make_pr(
+            number=500, title="Bump version in docs",
+            body="Refs #900. Docs only.",
+            files=[F("docs/guide.md", 2, 2)], commits=["docs bump"])
+        return a, b, c
+
+    def test_duplicate_pair_detected_with_evidence(self):
+        a, b, c = self._pair()
+        pairs = mg.find_duplicates([a, b, c])
+        self.assertEqual(len(pairs), 1)
+        pair = pairs[0]
+        self.assertEqual(pair["prs"], [410, 433])
+        self.assertIn(371, pair["same_issues"])
+        self.assertGreaterEqual(pair["file_overlap"], 0.15)
+        self.assertTrue(any("same issue" in r for r in pair["reasons"]))
+
+    def test_unrelated_pr_not_flagged(self):
+        a, b, c = self._pair()
+        pairs = mg.find_duplicates([a, c])
+        self.assertEqual(pairs, [])
+
+
+class AiDisclosureTests(unittest.TestCase):
+    CFG = mg.parse_config("ai_disclosure:\n  required: true\n")
+
+    def test_missing_disclosure_flagged(self):
+        pr = make_pr(title="Add feature", body="Fixes #7. How I tested: unit tests.",
+                     files=[F("x.py", 10, 0), F("tests/test_x.py", 5, 0)],
+                     commits=["Add feature"])
+        res = mg.score_pr(pr, self.CFG)
+        ai = res["ai_disclosure"]
+        self.assertTrue(ai["required"])
+        self.assertFalse(ai["present"])
+        self.assertFalse(ai["ok"])
+        self.assertIn("mergegate:needs-ai-disclosure",
+                      mg.suggested_labels(res, []))
+
+    def test_disclosure_in_body_passes(self):
+        pr = make_pr(
+            title="Add feature",
+            body=("Fixes #7. How I tested: unit tests.\n\n## AI Disclosure\n"
+                  "Parts of this code were generated with Claude and reviewed by me."),
+            files=[F("x.py", 10, 0), F("tests/test_x.py", 5, 0)],
+            commits=["Add feature"])
+        res = mg.score_pr(pr, self.CFG)
+        self.assertTrue(res["ai_disclosure"]["present"])
+        self.assertTrue(res["ai_disclosure"]["ok"])
+
+    def test_disclosure_via_label_passes(self):
+        pr = make_pr(title="Add feature", body="Fixes #7. Tested: yes.",
+                     labels=["ai-generated"],
+                     files=[F("x.py", 10, 0), F("tests/test_x.py", 5, 0)],
+                     commits=["Add feature"])
+        res = mg.score_pr(pr, self.CFG)
+        self.assertTrue(res["ai_disclosure"]["present"])
+
+    def test_not_required_by_default(self):
+        pr = make_pr(title="t", body="", files=[], commits=[])
+        res = mg.score_pr(pr, DEFAULT)
+        self.assertFalse(res["ai_disclosure"]["required"])
+        self.assertTrue(res["ai_disclosure"]["ok"])
+
+
+class ConfigTests(unittest.TestCase):
+    TEXT = (
+        "thresholds:\n"
+        "  warn: 40\n"
+        "  fail: 80\n"
+        "labels:\n"
+        "  enabled: false\n"
+        "ai_disclosure:\n"
+        "  required: true\n"
+        "  label: ai-assisted\n"
+        "disabled_signals:\n"
+        "  - no_linked_issue\n"
+        "weights:\n"
+        "  no_tests: 25\n"
+    )
+
+    def test_parse(self):
+        cfg = mg.parse_config(self.TEXT)
+        self.assertEqual(cfg["thresholds"]["warn"], 40)
+        self.assertEqual(cfg["thresholds"]["fail"], 80)
+        self.assertEqual(cfg["labels"]["enabled"], False)
+        self.assertEqual(cfg["ai_disclosure"]["label"], "ai-assisted")
+        self.assertEqual(cfg["disabled_signals"], ["no_linked_issue"])
+        self.assertEqual(cfg["weights"]["no_tests"], 25)
+
+    def test_disabled_signal_and_weight_override(self):
+        cfg = mg.parse_config(self.TEXT)
+        pr = make_pr(title="t", body="no refs here",
+                     files=[F("a.py", 10, 0), F("b.py", 10, 0), F("c.py", 10, 0)],
+                     commits=["specific commit message here"])
+        res = mg.score_pr(pr, cfg)
+        by_name = {s["name"]: s for s in res["signals"]}
+        self.assertEqual(by_name["no_linked_issue"]["points"], 0)
+        self.assertTrue(by_name["no_linked_issue"]["disabled"])
+        self.assertEqual(by_name["no_tests"]["max"], 25)
+        self.assertEqual(by_name["no_tests"]["points"], 25)
+
+    def test_fail_threshold_conclusion(self):
+        cfg = mg.parse_config(self.TEXT)
+        fake = {"score": 85, "ai_disclosure": {"required": False, "present": False}}
+        self.assertEqual(mg.check_conclusion(fake, cfg), "failure")
+        fake2 = {"score": 50, "ai_disclosure": {"required": False, "present": False}}
+        self.assertEqual(mg.check_conclusion(fake2, cfg), "neutral")
+        fake3 = {"score": 5, "ai_disclosure": {"required": False, "present": False}}
+        self.assertEqual(mg.check_conclusion(fake3, cfg), "success")
+
+
+class CommentRenderTests(unittest.TestCase):
+    def test_comment_contains_breakdown(self):
+        pr = make_pr(title="Big update", body="This PR introduces stuff.",
+                     assoc="FIRST_TIME_CONTRIBUTOR",
+                     files=[F("src/a.py", 300, 0)], commits=["update"])
+        res = mg.score_pr(pr, DEFAULT)
+        text = mg.render_comment(res, [], DEFAULT)
+        self.assertIn(mg.COMMENT_MARKER, text)
+        self.assertIn("Slop score:", text)
+        self.assertIn("no_tests", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
