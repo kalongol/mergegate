@@ -8,6 +8,15 @@
 
 ---
 
+## Part of the Loophalt family
+
+MergeGate is maintained in the [loophalt](https://github.com/loophalt) org
+alongside its sister project
+**[Loophalt](https://github.com/loophalt/loophalt)** — the zero-dependency
+security scanner with 112 rules
+([frinjo.me/loophalt](https://frinjo.me/loophalt)). Loophalt guards your
+code; MergeGate guards your review queue.
+
 ## The problem
 
 Open-source maintainers are being flooded. AI coding tools let anyone
