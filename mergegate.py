@@ -110,8 +110,24 @@ SIGNAL_WEIGHTS = {
 # scalar values, and "- item" lists). Enough for .mergegate.yml.
 # ---------------------------------------------------------------------------
 
+def _strip_comment(raw):
+    """Drop a trailing ' # comment' from a value. A '#' starts a comment
+    only when it is outside quotes and follows whitespace, so
+    "a # b" in quotes and a#b are kept as written."""
+    quote = None
+    for i, ch in enumerate(raw):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or raw[i - 1] in " \t"):
+            return raw[:i].rstrip()
+    return raw
+
+
 def _yaml_scalar(raw):
-    raw = raw.strip()
+    raw = _strip_comment(raw).strip()
     if raw in ("", "~", "null", "Null", "NULL"):
         return None
     if raw.lower() == "true":
