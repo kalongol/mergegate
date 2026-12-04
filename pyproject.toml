@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Free open-source PR triage: AI-slop scoring, duplicate-PR detection, AI-policy enforcement"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [{ name = "Loophalt" }]
 keywords = ["github", "pull-request", "triage", "code-review", "ai", "maintainer-tools"]
 classifiers = [
