@@ -3,6 +3,7 @@
 MergeGate reads `.mergegate.yml` from the root of the repository being
 triaged. Every key is optional. The parser accepts a small YAML subset:
 top-level keys, one level of nesting, scalar values, and `- item` lists.
+A `#` after whitespace, outside quotes, starts a comment that runs to the end of the line, so `warn: 35  # medium from here` reads as 35.
 
 ```yaml
 thresholds:

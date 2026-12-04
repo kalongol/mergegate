@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A trailing `# comment` after a value in `.mergegate.yml` is ignored (fixes #1)** — the comment used to stay part of the value. `required: false  # note` became a non-empty string, which counted as true, so AI disclosure was enforced in a config that turned it off. `warn: 35  # note` became text, and the scoring crashed with `TypeError: '>=' not supported between instances of 'int' and 'str'`. A `#` starts a comment only after whitespace and outside quotes. Text thresholds are still not coerced.
+
 ## 0.1.0 — 2026-12-03
 
 First release.

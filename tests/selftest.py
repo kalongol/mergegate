@@ -182,6 +182,49 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg["disabled_signals"], ["no_linked_issue"])
         self.assertEqual(cfg["weights"]["no_tests"], 25)
 
+    def test_inline_comment_after_an_int(self):
+        cfg = mg.parse_config("thresholds:\n  warn: 35   # medium from here\n")
+        self.assertEqual(cfg["thresholds"]["warn"], 35)
+        self.assertEqual(mg.score_band(40, cfg), "medium")
+        self.assertEqual(mg.score_band(10, cfg), "low")
+
+    def test_inline_comment_after_a_bool(self):
+        # "false # note" must not turn into a non-empty, truthy string
+        cfg = mg.parse_config(
+            "ai_disclosure:\n  required: false # not enforced for now\n"
+            "labels:\n  enabled: true   # apply labels\n")
+        self.assertIs(cfg["ai_disclosure"]["required"], False)
+        self.assertIs(cfg["labels"]["enabled"], True)
+        pr = make_pr(title="t", body="nothing about AI", files=[F("a.py")])
+        res = mg.score_pr(pr, cfg)
+        self.assertFalse(res["ai_disclosure"]["required"])
+        self.assertTrue(res["ai_disclosure"]["ok"])
+
+    def test_inline_comment_after_a_string_and_a_list_item(self):
+        cfg = mg.parse_config(
+            "ai_disclosure:\n  label: ai-assisted  # the label to look for\n"
+            "disabled_signals:\n  - no_tests  # we never write tests here\n")
+        self.assertEqual(cfg["ai_disclosure"]["label"], "ai-assisted")
+        self.assertEqual(cfg["disabled_signals"], ["no_tests"])
+
+    def test_hash_inside_quotes_or_without_a_space_is_kept(self):
+        cfg = mg.parse_config(
+            "ai_disclosure:\n  label: \"ai # generated\"  # a note\n"
+            "disabled_signals:\n  - a#b\n  - 'c # d'\n")
+        self.assertEqual(cfg["ai_disclosure"]["label"], "ai # generated")
+        self.assertEqual(cfg["disabled_signals"], ["a#b", "c # d"])
+
+    def test_loophalt_repo_config_with_comments(self):
+        # the .mergegate.yml of loophalt/loophalt, whose comments broke the check
+        text = '# MergeGate configuration for loophalt/loophalt.\n# MergeGate is Loophalt\'s sister project (PR triage: slop scoring,\n# duplicate/competing-PR detection, AI-policy enforcement):\n# https://github.com/loophalt/mergegate\n# Full reference: https://github.com/loophalt/mergegate/blob/main/docs/CONFIG.md\n\nthresholds:\n  warn: 35        # score >= warn -> check run is "neutral", band = medium\n                  # no fail threshold: the check never fails a PR\n\nlabels:\n  enabled: true   # apply mergegate:* labels suggested by the analysis\n\nai_disclosure:\n  required: false # not enforced for now\n  label: ai-generated\n'
+        cfg = mg.parse_config(text)
+        self.assertEqual(cfg["thresholds"]["warn"], 35)
+        self.assertIsNone(cfg["thresholds"]["fail"])
+        self.assertIs(cfg["ai_disclosure"]["required"], False)
+        self.assertEqual(cfg["ai_disclosure"]["label"], "ai-generated")
+        self.assertIs(cfg["labels"]["enabled"], True)
+        self.assertEqual(mg.score_band(40, cfg), "medium")
+
     def test_disabled_signal_and_weight_override(self):
         cfg = mg.parse_config(self.TEXT)
         pr = make_pr(title="t", body="no refs here",
